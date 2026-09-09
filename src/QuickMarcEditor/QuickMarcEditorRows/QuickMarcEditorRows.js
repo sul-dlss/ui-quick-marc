@@ -6,6 +6,7 @@ import React, {
 import PropTypes from 'prop-types';
 import {
   Field,
+  useForm,
   useFormState,
 } from 'react-final-form';
 import { FieldArray } from 'react-final-form-arrays';
@@ -98,6 +99,7 @@ const QuickMarcEditorRows = ({
 }) => {
   const stripes = useStripes();
   const intl = useIntl();
+  const form = useForm();
   const { initialValues } = useFormState();
   const containerRef = useRef(null);
   const indexOfNewRow = useRef(null);
@@ -134,6 +136,56 @@ const QuickMarcEditorRows = ({
       newRowRef.current.focus();
     });
   }, [addRecord]);
+
+  // Inserts a copy of the row at `index` (same tag, indicators and content)
+  // directly below it and returns a setter for the new row's content, or null if
+  // the copy could not be made. Used by ScriptShifter so a transliteration lands
+  // on a new field instead of overwriting the original script.
+  const duplicateRowForScriptShifter = useCallback((index) => {
+    const sourceRow = form.getState().values.records[index];
+
+    if (!sourceRow) {
+      return null;
+    }
+
+    const newIndex = index + 1;
+
+    addRecord({ index });
+
+    const newRow = form.getState().values.records[newIndex];
+
+    if (!newRow) {
+      return null;
+    }
+
+    updateRecord({
+      index: newIndex,
+      field: {
+        ...sourceRow,
+        id: newRow.id,
+        _isAdded: true,
+      },
+    });
+
+    // The row is looked up by id rather than index because rows can be added,
+    // deleted or moved while the transliteration request is in flight.
+    return (content) => {
+      const { records } = form.getState().values;
+      const currentIndex = records.findIndex(record => record.id === newRow.id);
+
+      if (currentIndex === -1) {
+        return;
+      }
+
+      updateRecord({
+        index: currentIndex,
+        field: {
+          ...records[currentIndex],
+          content,
+        },
+      });
+    };
+  }, [form, addRecord, updateRecord]);
 
   const setRowContentWidthOnce = (el) => {
     rowContentWidth.current = el?.offsetWidth;
@@ -555,6 +607,11 @@ const QuickMarcEditorRows = ({
                             marginBottom0
                             disabled={isDisabled}
                             id={`content-field-${idx}`}
+                            fieldId={recordRow.id}
+                            withScriptShifter={!isDisabled}
+                            onScriptShifterAddRow={withAddRowAction
+                              ? undefined
+                              : () => duplicateRowForScriptShifter(idx)}
                             component={ContentField}
                             data-testid={`content-field-${idx}`}
                             error={fieldValidationIssues.errors
