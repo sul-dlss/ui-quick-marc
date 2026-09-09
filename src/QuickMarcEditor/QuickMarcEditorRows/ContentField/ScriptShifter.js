@@ -1,5 +1,9 @@
 export const DEFAULT_SCRIPT_SHIFTER_URL = 'https://bibframe.org/scriptshifter';
 
+// The base url comes from `stripes.config.scriptShifterUrl`, where a trailing slash is
+// easy to leave in place. Strip it so the endpoint paths below cannot end up doubled.
+const normalizeBaseUrl = (baseUrl) => (baseUrl || DEFAULT_SCRIPT_SHIFTER_URL).replace(/\/+$/, '');
+
 const request = async (url, options) => {
   const response = await fetch(url, options);
 
@@ -11,7 +15,7 @@ const request = async (url, options) => {
 };
 
 export const getScriptShifterLanguages = (baseUrl = DEFAULT_SCRIPT_SHIFTER_URL) => {
-  return request(`${baseUrl}/languages`);
+  return request(`${normalizeBaseUrl(baseUrl)}/languages`);
 };
 
 export const translateWithScriptShifter = (baseUrl = DEFAULT_SCRIPT_SHIFTER_URL, {
@@ -21,7 +25,7 @@ export const translateWithScriptShifter = (baseUrl = DEFAULT_SCRIPT_SHIFTER_URL,
   capitalize = 'no_change',
   options = {},
 }) => {
-  return request(`${baseUrl}/trans`, {
+  return request(`${normalizeBaseUrl(baseUrl)}/trans`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

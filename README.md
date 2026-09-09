@@ -43,6 +43,43 @@ of the Module Developer's Guide.
 
 This is a [Stripes](https://github.com/folio-org/stripes-core/) UI module to edit MARC records.
 
+## ScriptShifter transliteration
+
+This fork adds a transliteration button to each editable data field, backed by the
+Library of Congress [ScriptShifter](https://github.com/lcnetdev/scriptshifter) service.
+Transliterating a field creates a linked `880` field rather than editing the field in
+place - see [docs/scriptshifter-880-linking.md](docs/scriptshifter-880-linking.md).
+
+### Configuration
+
+The service endpoint is read from the `scriptShifterUrl` key of the `config` block in
+the platform's `stripes.config.js`:
+
+```js
+module.exports = {
+  okapi: { /* ... */ },
+  config: {
+    // ...
+    scriptShifterUrl: 'https://scriptshifter.example.edu',
+  },
+  modules,
+};
+```
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `scriptShifterUrl` | `https://bibframe.org/scriptshifter` | Base url of the ScriptShifter instance. A trailing slash is allowed. The module appends `/languages` and `/trans`. |
+
+Notes for operators:
+
+* Stripes reads `config` from a static file at build time, so changing this value
+  requires rebuilding and redeploying the platform bundle.
+* Requests are made **from the cataloger's browser directly to this url**, not through
+  Okapi. The endpoint must therefore be reachable from the client and must send CORS
+  headers permitting the FOLIO origin. Field text being transliterated leaves the FOLIO
+  deployment on each request, which is worth considering before relying on the public
+  default instance - ScriptShifter is open source and can be self-hosted.
+
 ## Additional information
 
 Other [modules](https://dev.folio.org/source-code/#client-side).
