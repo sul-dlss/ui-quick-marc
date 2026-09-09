@@ -20,7 +20,8 @@ Instead, a transliteration must produce a **linked `880` field** per the MARC 21
 * the new `880` carries a `$6` whose value is `<source tag>-nn`, with the **same**
   occurrence number `nn`;
 * `nn` is a two-digit occurrence number, unique per source field within the record,
-  allocated by incrementing the highest occurrence number already present.
+  allocated by incrementing the highest occurrence number already present;
+* the new `880` row is inserted directly below the row the icon was clicked on.
 
 ### Worked example
 
@@ -30,22 +31,27 @@ Before (a `245` with romanized text):
 245 10 $a Polnoe sobranie sochinenii
 ```
 
-After Roman → script (`r2s`) into Cyrillic:
+After Roman → script (`r2s`) into Cyrillic — the `880` is inserted directly below the
+row that was clicked:
 
 ```
 245 10 $6 880-01 $a Polnoe sobranie sochinenii
-...
 880 10 $6 245-01 $a Полное собрание сочинений
 ```
 
-A second field transliterated afterwards takes the next number:
+A second field transliterated afterwards takes the next occurrence number, and its
+`880` likewise lands directly below it:
 
 ```
 100 1  $6 880-02 $a Tolstoy, Leo
-...
-880 10 $6 245-01 $a Полное собрание сочинений
 880 1  $6 100-02 $a Толстой, Лев
+245 10 $6 880-01 $a Polnoe sobranie sochinenii
+880 10 $6 245-01 $a Полное собрание сочинений
 ```
+
+Row order is cosmetic — the `$6` pairs are what define the links. A cataloger who
+prefers the `880`s grouped at the end of the record can move them there with the
+existing move-row controls.
 
 ## 2. Decisions
 
@@ -56,7 +62,7 @@ during implementation.
 |---|---|---|
 | D1 | Transliteration output always lands in the new `880`, in **both** directions (`r2s` and `s2r`). The source field's content is never rewritten except for prepending `$6`. | No swap |
 | D2 | Running ScriptShifter again on a field that already has a `$6 880-nn` **reuses** the existing occurrence number and adds another `880` with that same number. Explicitly sanctioned by MARC: "A regular (non-880) field may be linked to one or more 880 fields that all contain different script representations of the same data." | Reuse number |
-| D3 | The new `880` row is inserted at the **end of the record** (see §4.3 for the exact anchor — it is *not* literally the last row). | End of record |
+| D3 | The new `880` row is inserted **directly below the source row** — the row whose ScriptShifter icon was clicked. Catalogers can reorder rows freely, and MARC states the occurrence number's function is "to permit the matching of the associated fields (not to sequence the fields within the record)", so field order carries no meaning for the link. | Directly below source |
 | D4 | Eligible source tags are all data fields `010`–`899`, excluding `880` itself. | All data fields |
 
 ### D1 note
@@ -86,7 +92,7 @@ record is out of scope (§3.6).
 ### 3.1 Button eligibility
 
 The ScriptShifter button renders for a row when **all** of the following hold. The
-first three are already true in the current code; R4–R6 are new.
+first three are already true in the current code; R4 and R5 are new.
 
 * R1 — the row renders a `ContentField` (i.e. it is a content/variable field, not
   the Leader, not `006`/`007`/`008` fixed fields, not a location field, not a
@@ -98,8 +104,6 @@ first three are already true in the current code; R4–R6 are new.
   three digits, `010` ≤ tag ≤ `899`, and tag ≠ `880`.
 * R5 — **new:** a row whose tag is empty or partially typed (`24`, ``) is not
   eligible. Eligibility is re-evaluated as the tag input changes.
-* R6 — **new:** the record must contain an insertion anchor (§4.3). In practice this
-  always holds; if it does not, the button is hidden rather than erroring.
 
 `880` rows themselves are ineligible as *sources* (R4) but remain fully editable —
 a cataloger can hand-edit the generated `880` like any other row.
@@ -185,9 +189,9 @@ and order match the source field by construction.
    and direction.
 2. Occurrence number is allocated (§3.2). On exhaustion, stop here with a callout.
 3. `$6` is prepended to the source row if needed (§3.3).
-4. A placeholder `880` row is inserted at the anchor (§4.3) with `tag: '880'`, copied
-   indicators, and content `$6 <tag>-<nn> ` — i.e. the link is visible immediately,
-   before the network round-trip resolves.
+4. A placeholder `880` row is inserted **directly below the source row** with
+   `tag: '880'`, copied indicators, and content `$6 <tag>-<nn> ` — i.e. the link is
+   visible immediately, in place, before the network round-trip resolves.
 5. The transliteration request is issued. The dropdown's per-language buttons stay
    disabled while it is in flight (existing `translatingKey` behavior).
 6. On success: the `880` row's content becomes `$6 <tag>-<nn> ` + output, the dropdown
@@ -196,9 +200,12 @@ and order match the source field by construction.
    from the source row *if and only if* this operation added it. Then show the
    existing `ui-quick-marc.record.scriptShifter.translateError` callout. (Current code
    leaves an orphaned duplicate row behind on failure; that is a bug this spec fixes.)
-8. The newly created `880` row is scrolled into view and announced, because unlike
-   today's insert-below-source behavior it may be far from the click target
-   (§4.4).
+
+No scroll-into-view and no success callout are needed: the new row appears immediately
+adjacent to the icon the cataloger just clicked, within the same viewport, and its
+placeholder `$6` makes the result visible before the request resolves. Whether the
+`880` ends up grouped with other `880`s is left entirely to the cataloger, who can move
+rows with the existing move-row controls.
 
 Rows can be added, deleted, or moved while a request is in flight. All post-request
 writes therefore look the row up **by `id`**, not by index, and no-op if the row is
@@ -295,23 +302,16 @@ delimiter where there is none. `parseLinkingSubfield` must consume the whole `$6
 splitting begins, and `splitIntoSubfields` in `ScriptShifterButton.js` must be given the
 content with the `$6` already removed rather than being asked to skip it in place.
 
-### 4.3 Insertion anchor (D3, "end of record")
+### 4.3 Insertion point (D3)
 
-"End of record" cannot mean "after the last row": the last row of a bib/holdings
-record is `999 ff`, which `isReadOnly` and `hasAddException` both treat as immovable,
-and `001`/`005` are pinned at the top. The anchor is therefore:
-
-> the index of the **last row that is not** `999 ff` — i.e. insert after the last
-> "real" data field, which places the new `880` after any `880`s already present and
-> keeps `999 ff` last.
-
-The existing `addRecord` mutator (`addNewRecord(index, state)` in
-[src/QuickMarcEditor/utils.js:541](src/QuickMarcEditor/utils.js#L541)) splices the new
-row at `index + 1`, so it is called with `index = anchorIndex`. `_isDeleted` rows are
-still present in `values.records`; the anchor calculation must skip trailing
-`_isDeleted` rows so the new row is not inserted after a block of soft-deleted fields.
-
-A helper `getInsertionIndexFor880(records)` belongs in `marc880.js`.
+The new row goes at `sourceIndex + 1`, which is exactly what the existing `addRecord`
+mutator already does: `addNewRecord(index, state)` in
+[src/QuickMarcEditor/utils.js:541](src/QuickMarcEditor/utils.js#L541) splices the new row
+at `index + 1`. So `addRecord({ index })` is called with the **same** `index` the
+ScriptShifter callback received — no anchor calculation, no helper, and no special
+handling for `999 ff`, `_isDeleted` rows, or the create/derive actions. This is the one
+piece of the superseded `duplicateRowForScriptShifter` behavior that carries over
+unchanged.
 
 ### 4.4 `QuickMarcEditorRows.js` changes
 
@@ -341,14 +341,13 @@ const createLinked880ForScriptShifter = useCallback((index) => {
     }});
   }
 
-  // 2. placeholder 880 at the end of the record
-  const anchor = getInsertionIndexFor880(form.getState().values.records);
-  addRecord({ index: anchor });
-  const newRow = form.getState().values.records[anchor + 1];
+  // 2. placeholder 880 directly below the source row
+  addRecord({ index });
+  const newRow = form.getState().values.records[index + 1];
   if (!newRow) return null;                       // + revert step 1 if !reuse
 
   const link = `${LINKING_SUBFIELD} ${sourceRow.tag}-${formatOccurrence(occurrence)} `;
-  updateRecord({ index: anchor + 1, field: {
+  updateRecord({ index: index + 1, field: {
     ...newRow,
     tag: LINKED_TAG_880,
     indicators: [...sourceRow.indicators],
@@ -387,22 +386,11 @@ name reading backwards.
   `$6 880-01`.
 * Button `disabled` gains the R4/R5 tag check.
 
-### 4.6 Accessibility / feedback
-
-Because the new row is no longer adjacent to the button (D3), add:
-
-* a success callout naming what was created, e.g. "Created 880 field linked to 245
-  ($6 880-01)" — key `ui-quick-marc.record.scriptShifter.created880`;
-* scroll the new row into view (the component already keeps `indexOfNewRow` /
-  `newRowRef` for the add-row flow and can reuse that mechanism), without stealing
-  focus from the dropdown trigger.
-
-### 4.7 New translation keys
+### 4.6 New translation keys
 
 `translations/ui-quick-marc/en.json`:
 
 ```
-"record.scriptShifter.created880": "Created 880 field linked to {tag} (${'$'}6 880-{occurrence})",
 "record.scriptShifter.occurrenceLimit": "Cannot create another 880 field: the maximum linking number (99) is already in use.",
 "record.scriptShifter.ineligibleTag": "Transliteration to a linked 880 field is only available for fields 010-899."
 ```
@@ -430,9 +418,6 @@ Because the new row is no longer adjacent to the button (D3), add:
   content without `$6` unchanged.
 * `isEligible880SourceTag`: `245`/`010`/`899` true; `009`/`001`/`900`/`999`/`880`
   false; `''`/`'24'`/`'24a'` false.
-* `getInsertionIndexFor880`: anchors before `999 ff`; skips trailing `_isDeleted`
-  rows; record with no `999 ff` (create action) anchors at the true last row;
-  record where `880`s already exist → new row lands after them.
 
 ### 5.2 `ScriptShifterButton.test.js` (component, mocked fetch)
 
@@ -455,7 +440,9 @@ Because the new row is no longer adjacent to the button (D3), add:
 
 ### 5.3 `QuickMarcEditorRows.test.js` / editor-level
 
-* New `880` row is inserted before `999 ff`, after existing `880`s.
+* New `880` row is inserted directly below the source row, wherever that row sits —
+  including when the source row is the first data field, the row immediately above
+  `999 ff`, or already followed by another `880`.
 * New `880` survives a save round-trip: `hydrateMarcRecord` emits it with
   `tag: '880'`, copied indicators, and `$6`-prefixed content
   ([src/QuickMarcEditor/utils.js:525](src/QuickMarcEditor/utils.js#L525)).
