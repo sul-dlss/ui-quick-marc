@@ -26,6 +26,16 @@ import {
 } from '@folio/stripes/components';
 
 import { ContentField } from './ContentField';
+import {
+  LINKED_TAG_880,
+  LINKING_SUBFIELD,
+  formatOccurrence,
+  getNextOccurrence,
+  isEligible880SourceTag,
+  parseLinkingSubfield,
+  prependLinkingSubfield,
+  stripLinkingSubfield,
+} from './ContentField/marc880';
 import { IndicatorField } from './IndicatorField';
 import { MaterialCharsField } from './MaterialCharsField';
 import { PhysDescriptionField } from './PhysDescriptionField';
@@ -137,41 +147,46 @@ const QuickMarcEditorRows = ({
     });
   }, [addRecord]);
 
-  // Inserts a copy of the row at `index` (same tag, indicators and content)
-  // directly below it and returns a setter for the new row's content, or null if
-  // the copy could not be made. Used by ScriptShifter so a transliteration lands
-  // on a new field instead of overwriting the original script.
-  const duplicateRowForScriptShifter = useCallback((index) => {
-    const sourceRow = form.getState().values.records[index];
+  // Links the row at `index` to a new 880 field for ScriptShifter, per the MARC 21
+  // alternate graphic representation model: the source row gains a "$6 880-nn" linking
+  // subfield and a new 880 row is inserted directly below it with the same indicators
+  // and a matching "$6 <source tag>-nn". Returns a setter for the 880's content once
+  // the transliteration resolves, plus a rollback for when the request fails, or
+  // `{ error }` when no occurrence number is left to allocate.
+  const createLinked880ForScriptShifter = useCallback((index) => {
+    const { records } = form.getState().values;
+    const sourceRow = records[index];
 
-    if (!sourceRow) {
+    if (!sourceRow || !isEligible880SourceTag(sourceRow.tag)) {
       return null;
     }
 
-    const newIndex = index + 1;
+    const existingLink = parseLinkingSubfield(sourceRow.content);
 
-    addRecord({ index });
-
-    const newRow = form.getState().values.records[newIndex];
-
-    if (!newRow) {
+    if (existingLink && existingLink.tag !== LINKED_TAG_880) {
       return null;
     }
 
-    updateRecord({
-      index: newIndex,
-      field: {
-        ...sourceRow,
-        id: newRow.id,
-        _isAdded: true,
-      },
-    });
+    // A field already linked to an 880 keeps its occurrence number: "A regular
+    // (non-880) field may be linked to one or more 880 fields that all contain
+    // different script representations of the same data."
+    const occurrence = existingLink?.occurrence ?? getNextOccurrence(records);
 
-    // The row is looked up by id rather than index because rows can be added,
-    // deleted or moved while the transliteration request is in flight.
-    return (content) => {
-      const { records } = form.getState().values;
-      const currentIndex = records.findIndex(record => record.id === newRow.id);
+    if (occurrence === null) {
+      return { error: 'occurrenceLimit' };
+    }
+
+    const occurrenceString = formatOccurrence(occurrence);
+
+    if (!occurrenceString) {
+      return null;
+    }
+
+    // Rows are looked up by id rather than index throughout, because rows can be
+    // added, deleted or moved while the transliteration request is in flight.
+    const updateRowById = (id, getField) => {
+      const currentRecords = form.getState().values.records;
+      const currentIndex = currentRecords.findIndex(record => record.id === id);
 
       if (currentIndex === -1) {
         return;
@@ -179,13 +194,71 @@ const QuickMarcEditorRows = ({
 
       updateRecord({
         index: currentIndex,
-        field: {
-          ...records[currentIndex],
-          content,
-        },
+        field: getField(currentRecords[currentIndex]),
       });
     };
-  }, [form, addRecord, updateRecord]);
+
+    if (!existingLink) {
+      updateRowById(sourceRow.id, row => ({
+        ...row,
+        content: prependLinkingSubfield(row.content, LINKED_TAG_880, occurrence),
+      }));
+    }
+
+    addRecord({ index });
+
+    const newRow = form.getState().values.records[index + 1];
+
+    if (!newRow) {
+      if (!existingLink) {
+        updateRowById(sourceRow.id, row => ({
+          ...row,
+          content: stripLinkingSubfield(row.content),
+        }));
+      }
+
+      return null;
+    }
+
+    const linkage = `${LINKING_SUBFIELD} ${sourceRow.tag}-${occurrenceString} `;
+
+    updateRecord({
+      index: index + 1,
+      field: {
+        ...newRow,
+        tag: LINKED_TAG_880,
+        indicators: [...sourceRow.indicators],
+        content: linkage,
+        _isAdded: true,
+      },
+    });
+
+    return {
+      setContent: (content) => {
+        updateRowById(newRow.id, row => ({
+          ...row,
+          content: `${linkage}${content}`,
+        }));
+      },
+      rollback: () => {
+        const currentRecords = form.getState().values.records;
+        const currentIndex = currentRecords.findIndex(record => record.id === newRow.id);
+
+        if (currentIndex !== -1) {
+          deleteRecord({ index: currentIndex });
+        }
+
+        // The $6 stays on the source row when it was already linked to an 880 by an
+        // earlier transliteration - only a $6 added by this operation is removed.
+        if (!existingLink) {
+          updateRowById(sourceRow.id, row => ({
+            ...row,
+            content: stripLinkingSubfield(row.content),
+          }));
+        }
+      },
+    };
+  }, [form, addRecord, updateRecord, deleteRecord]);
 
   const setRowContentWidthOnce = (el) => {
     rowContentWidth.current = el?.offsetWidth;
@@ -608,10 +681,8 @@ const QuickMarcEditorRows = ({
                             disabled={isDisabled}
                             id={`content-field-${idx}`}
                             fieldId={recordRow.id}
-                            withScriptShifter={!isDisabled}
-                            onScriptShifterAddRow={withAddRowAction
-                              ? undefined
-                              : () => duplicateRowForScriptShifter(idx)}
+                            withScriptShifter={!isDisabled && isEligible880SourceTag(recordRow.tag)}
+                            onCreateLinked880={() => createLinked880ForScriptShifter(idx)}
                             component={ContentField}
                             data-testid={`content-field-${idx}`}
                             error={fieldValidationIssues.errors

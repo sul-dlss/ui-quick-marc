@@ -1,6 +1,6 @@
 # Spec: ScriptShifter → 880 field linking
 
-Status: proposed
+Status: implemented
 Scope: fork-local (`scriptshifter-10.0.4` branch of `ui-quick-marc`)
 Supersedes: the "duplicate the row" behavior added in `d1dbd95`
 (`duplicateRowForScriptShifter` in `QuickMarcEditorRows.js`)
@@ -282,6 +282,10 @@ export const stripLinkingSubfield = (content) => { /* ... */ };
 export const isEligible880SourceTag = (tag) => { /* ... */ };
 ```
 
+As built, `parseLinkingSubfield` also returns `length` (the number of characters the
+`$6` occupies, used by `stripLinkingSubfield` and by the CJK-script-code test) and
+`scriptAndOrientation`. `MIN_OCCURRENCE` is exported alongside `MAX_OCCURRENCE`.
+
 `parseLinkingSubfield` must tolerate every `$6` form that can legitimately appear in a
 record it did not generate, since records loaded for editing may already contain
 multiscript data:
@@ -384,16 +388,22 @@ name reading backwards.
   `$4`, `$5`, `$w`, and numeric-only values) must be passed through untouched. This
   matters for the reuse path (D2), where the source content already begins with
   `$6 880-01`.
-* Button `disabled` gains the R4/R5 tag check.
+* The R4/R5 tag check is applied one level up, in `QuickMarcEditorRows.js`, via
+  `withScriptShifter={!isDisabled && isEligible880SourceTag(recordRow.tag)}` - so the
+  button is not rendered at all for an ineligible tag rather than rendered disabled,
+  which is what §3.1 requires. `ScriptShifterButton` keeps its existing `disabled` state
+  for blank content (R3).
 
 ### 4.6 New translation keys
 
 `translations/ui-quick-marc/en.json`:
 
 ```
-"record.scriptShifter.occurrenceLimit": "Cannot create another 880 field: the maximum linking number (99) is already in use.",
-"record.scriptShifter.ineligibleTag": "Transliteration to a linked 880 field is only available for fields 010-899."
+"record.scriptShifter.occurrenceLimit": "Cannot create another 880 field: the maximum linking number (99) is already in use."
 ```
+
+Only this one key is needed. An `ineligibleTag` message would be unreachable: the button
+is not rendered for ineligible tags in the first place.
 
 ## 5. Test plan
 
@@ -438,7 +448,14 @@ name reading backwards.
 * Button hidden/disabled for: `880` rows, `001`/`005`, `999 ff`, empty tag, blank
   content, `_isLinked` rows, read-only (derive/holdings) rows.
 
-### 5.3 `QuickMarcEditorRows.test.js` / editor-level
+### 5.3 Editor-level
+
+Built as a separate `QuickMarcEditorRows.scriptShifter.test.js` rather than added to the
+large upstream `QuickMarcEditorRows.test.js`, both to keep the fork's diff narrow and
+because the upstream harness stubs the form mutators - these tests wire the real
+`addRecord`/`updateRecord`/`deleteRecord` mutators to a `react-final-form` instance so
+clicking through the component exercises the same state transitions as the running app.
+
 
 * New `880` row is inserted directly below the source row, wherever that row sits —
   including when the source row is the first data field, the row immediately above
@@ -446,10 +463,11 @@ name reading backwards.
 * New `880` survives a save round-trip: `hydrateMarcRecord` emits it with
   `tag: '880'`, copied indicators, and `$6`-prefixed content
   ([src/QuickMarcEditor/utils.js:525](src/QuickMarcEditor/utils.js#L525)).
-* Existing validation does not reject the added `$6` or the `880` row: check
-  `validateEmptySubfields`, `validateNonRepeatable`, `validateTagCharacters`, and
-  `validate$9InLinkable`, and confirm `$6` on a linkable field (e.g. `700`) does not
-  trip `validateSubfieldIsControlled`.
+* Existing validation does not reject the added `$6` or the `880` row. Covered in
+  `src/hooks/useValidation/marc880Linking.validation.test.js`, which runs the real bib
+  EDIT rule set over a record whose `100` (linkable) and `245` have gained a `$6` and
+  two `880`s, and asserts both that no errors are produced and that the fields reach the
+  back-end validator unmodified.
 * Deleting the source row and saving does not throw (dangling `$6` accepted per §3.6).
 * Row moved while a request is in flight → output still lands on the correct row.
 

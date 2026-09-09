@@ -20,7 +20,7 @@ export const ContentField = ({
   id,
   fieldId,
   withScriptShifter,
-  onScriptShifterAddRow,
+  onCreateLinked880,
   ...props
 }) => {
   const ref = useRef();
@@ -61,7 +61,7 @@ export const ContentField = ({
             fieldId={fieldId}
             text={input.value}
             onTranslate={input.onChange}
-            onAddRow={onScriptShifterAddRow}
+            onCreateLinked880={onCreateLinked880}
           />
         </div>
       ) : textArea}
@@ -73,7 +73,7 @@ ContentField.propTypes = {
   id: PropTypes.string.isRequired,
   fieldId: PropTypes.string,
   withScriptShifter: PropTypes.bool,
-  onScriptShifterAddRow: PropTypes.func,
+  onCreateLinked880: PropTypes.func,
   input: PropTypes.shape({
     value: PropTypes.string,
     onChange: PropTypes.func,
