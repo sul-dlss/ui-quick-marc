@@ -194,6 +194,26 @@ describe('Given ScriptShifterButton', () => {
     });
   });
 
+  describe('when a language supports only one direction', () => {
+    it('should offer only the direction it supports', async () => {
+      getScriptShifterLanguages.mockResolvedValue({
+        hebrew: {
+          label: 'Hebrew',
+          has_r2s: false,
+          has_s2r: true,
+        },
+      });
+
+      renderButton();
+      await openMenu();
+
+      await waitFor(() => expect(screen.getByText('Hebrew')).toBeInTheDocument());
+
+      expect(screen.getByRole('button', { name: 'ui-quick-marc.record.scriptShifter.scriptToRoman' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'ui-quick-marc.record.scriptShifter.romanToScript' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('when the field has no content', () => {
     it('should disable the button', async () => {
       renderButton({ text: '   ' });

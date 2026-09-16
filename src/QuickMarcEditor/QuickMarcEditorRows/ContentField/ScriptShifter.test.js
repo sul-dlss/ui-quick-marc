@@ -1,6 +1,7 @@
 import {
   DEFAULT_SCRIPT_SHIFTER_URL,
   getScriptShifterLanguages,
+  resolveLanguageAliases,
   translateWithScriptShifter,
 } from './ScriptShifter';
 
@@ -50,6 +51,74 @@ describe('ScriptShifter', () => {
       global.fetch.mockResolvedValue({ ok: false, status: 502 });
 
       await expect(getScriptShifterLanguages()).rejects.toThrow('failed with status 502');
+    });
+
+    it('should resolve the supported directions of aliased languages', async () => {
+      global.fetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          ethiopic_generic: { label: 'Ethiopic (Generic)', has_r2s: true, has_s2r: true },
+          tigrinya_ethiopic: { label: 'Tigrinya (Ethiopic)', alias_of: 'ethiopic_generic' },
+        }),
+      });
+
+      const languages = await getScriptShifterLanguages();
+
+      expect(languages.tigrinya_ethiopic).toEqual({
+        label: 'Tigrinya (Ethiopic)',
+        alias_of: 'ethiopic_generic',
+        has_r2s: true,
+        has_s2r: true,
+      });
+    });
+  });
+
+  describe('resolveLanguageAliases', () => {
+    it('should leave languages that declare their own directions untouched', () => {
+      const languages = {
+        hebrew: { label: 'Hebrew', has_r2s: false, has_s2r: true },
+        russian: { label: 'Russian', has_r2s: true, has_s2r: true },
+      };
+
+      expect(resolveLanguageAliases(languages)).toEqual(languages);
+    });
+
+    it('should only inherit the directions the aliased table actually supports', () => {
+      const languages = {
+        chinese_hanzi: { label: 'Chinese (Hanzi)', has_r2s: false, has_s2r: true },
+        cantonese: { label: 'Cantonese', alias_of: 'chinese_hanzi' },
+      };
+
+      expect(resolveLanguageAliases(languages).cantonese).toMatchObject({
+        has_r2s: false,
+        has_s2r: true,
+      });
+    });
+
+    it('should follow a chain of aliases', () => {
+      const languages = {
+        devanagari_generic: { label: 'Devanagari (Generic)', has_r2s: true, has_s2r: true },
+        hindi: { label: 'Hindi', alias_of: 'devanagari_generic' },
+        awadhi: { label: 'Awadhi', alias_of: 'hindi' },
+      };
+
+      expect(resolveLanguageAliases(languages).awadhi).toMatchObject({
+        has_r2s: true,
+        has_s2r: true,
+      });
+    });
+
+    it('should not loop forever on a circular or dangling alias', () => {
+      const languages = {
+        a: { label: 'A', alias_of: 'b' },
+        b: { label: 'B', alias_of: 'a' },
+        c: { label: 'C', alias_of: 'missing' },
+      };
+
+      const resolved = resolveLanguageAliases(languages);
+
+      expect(resolved.a).toEqual({ label: 'A', alias_of: 'b' });
+      expect(resolved.c).toEqual({ label: 'C', alias_of: 'missing' });
     });
   });
 
